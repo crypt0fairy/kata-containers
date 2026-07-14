@@ -2487,8 +2487,17 @@ async fn cdh_handler_sealed_secrets(oci: &mut Spec) -> Result<()> {
         for env in envs.iter_mut() {
             match confidential_data_hub::unseal_env(env).await {
                 Ok(unsealed_env) => *env = unsealed_env.to_string(),
+                // Fail closed: a sealed env var that cannot be unsealed (KMS
+                // attestation rejected, secret fetch/decrypt failed, CDH
+                // unreachable) must abort CreateContainer, NOT let the workload
+                // start with the value left as the literal "sealed.…" string.
+                // Silently continuing is a confidentiality/correctness hole: the
+                // app runs without a secret it was required to have. unseal_env
+                // only returns Err for values that actually carry the
+                // SEALED_SECRET_PREFIX — a plain env var always returns Ok — so
+                // this can never be tripped by ordinary (non-sealed) env.
                 Err(e) => {
-                    warn!(sl(), "Failed to unseal secret: {}", e)
+                    return Err(anyhow!("failed to unseal sealed environment variable: {}", e));
                 }
             }
         }
